@@ -1,0 +1,41 @@
+{
+  "name": "shark-teleprompter",
+  "version": "1.0.0",
+  "description": "Teleprompter 100% gratis, fijo en pantalla y con auto-scroll por voz",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.sharkteleprompter.app",
+    "productName": "Shark Teleprompter",
+    "files": [
+      "main.js",
+      "index.html",
+      "package.json",
+      "preload.js",
+      "build/**/*",
+      "extras.js"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    }
+  },
+  "author": "Shark Teleprompter"
+}

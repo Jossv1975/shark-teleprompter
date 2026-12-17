@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'" />
+  <title>Shark Teleprompter</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { height: 100%; overflow: hidden; }
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: #0b0b0d;
+      color: #fff;
+      display: flex;
+      flex-direction: column;
+      touch-action: none;
+    }
+    body.invisible { background: transparent; }
+    body.invisible #topbar { display: none; }
+    body.invisible #viewport { background: transparent; }
+    body.invisible #content { text-shadow: 0 0 8px rgba(0,0,0,0.95), 0 0 3px #000; }
+
+    /* --- Topbar compacta y detallada --- */
+    #topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 10px;
+      background: #121215;
+      border-bottom: 1px solid #222227;
+      flex-shrink: 0;
+      -webkit-app-region: drag;
+      font-size: 12px;
+    }
+    #topbar > * { -webkit-app-region: no-drag; }
+
+    /* Grupo izquierdo: modos */
+    .tb-group { display: flex; align-items: center; gap: 4px; }
+    .tb-btn {
+      background: #1f1f24;
+      color: #e0e0e3;
+      border: 1px solid #2f2f36;
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.12s;
+    }
+    .tb-btn:hover { background: #2a2a31; border-color: #3a3a42; }
+    .tb-btn.activo { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+    .tb-btn.principal { background: #1f6feb; border-color: #1f6feb; color: #fff; padding: 6px 14px; font-size: 12px; }
+    .tb-btn.principal:hover { background: #2d7ff9; }
+    .tb-btn.rojo { background: #7f1d1d; border-color: #991b1b; }
+
+    /* Grupo centro: sliders compactos con valores */
+    .tb-slider {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: #888a92;
+      font-size: 11px;
+    }
+    .tb-slider label { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+    .tb-slider input[type="range"] {
+      width: 80px;
+      height: 16px;
+      accent-color: #1f6feb;
+      cursor: pointer;
+    }
+    .tb-slider output {
+      font-variant-numeric: tabular-nums;
+      font-size: 11px;
+      color: #1f6feb;
+      min-width: 2.2ch;
+      text-align: right;
+      font-weight: 600;
+    }
+
+    /* Grupo derecho: estado + cerrar */
+    #tb-status {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: #7a7c84;
+      font-size: 11px;
+      min-width: 200px;
+      justify-content: flex-end;
+    }
+    #tb-status .dot {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: #444; transition: background 0.2s;
+    }
+    #tb-status .dot.on { background: #22c55e; box-shadow: 0 0 6px #22c55e; }
+    #tb-status .dot.warn { background: #f59e0b; }
+
+    /* --- Viewport --- */
+    #viewport {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+      background: #000;
+      cursor: grab;
+    }
+    #viewport.dragging { cursor: grabbing; }
+    #content {
+      position: relative;
+      width: 100%;
+      min-height: 100%;
+      padding: 50vh 5% 60vh;
+      font-size: 58px;
+      line-height: 1.35;
+      color: #fff;
+      outline: none;
+      white-space: pre-wrap;
+      word-wrap: break-word;
+      will-change: transform;
+      user-select: text;
+    }
+    #content:empty::before {
+      content: "Haz clic aquí y escribe tu guion…";
+      color: #555;
+    }
+    body.invisible #content { text-shadow: 0 0 8px rgba(0,0,0,0.95), 0 0 3px #000; }
+
+    #guia {
+      position: absolute;
+      left: 0; right: 0; top: 50%;
+      border-top: 1px dashed rgba(255,255,255,0.15);
+      pointer-events: none;
+    }
+    body.invisible #guia { display: none; }
+
+    /* --- Botones flotantes SOLO en modo invisible --- */
+    #floatingControls {
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      z-index: 100;
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: auto;
+    }
+    body.invisible #floatingControls { display: flex; }
+
+    .floatBtn {
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      border: none;
+      background: rgba(28, 28, 34, 0.35);
+      color: #fff;
+      font-size: 20px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.15s, transform 0.1s;
+      backdrop-filter: blur(4px);
+      -webkit-tap-highlight-color: transparent;
+    }
+    .floatBtn:hover,
+    .floatBtn:active {
+      background: rgba(28, 28, 34, 0.85);
+      transform: scale(1.06);
+    }
+    .floatBtn:focus-visible {
+      outline: 2px solid #1f6feb;
+      outline-offset: 2px;
+    }
+
+    #btnSalirInvisible {
+      position: fixed;
+      top: 8px; right: 8px;
+      z-index: 100;
+      background: rgba(28,28,34,0.8);
+      color: #fff;
+      border: 1px solid rgba(255,255,255,0.15);
+      border-radius: 6px;
+      padding: 5px 9px;
+      font-size: 11px;
+      cursor: pointer;
+      display: none;
+    }
+    body.invisible #btnSalirInvisible { display: block; }
+
+    /* --- Zona de arrastre en modo invisible (arriba centro) --- */
+    #dragZone {
+      position: fixed;
+      top: 0; left: 50%;
+      transform: translateX(-50%);
+      width: 180px;
+      height: 22px;
+      z-index: 101;
+      background: rgba(28, 28, 34, 0.25);
+      border-radius: 0 0 8px 8px;
+      -webkit-app-region: drag;
+      display: none;
+      pointer-events: auto;
+    }
+    body.invisible #dragZone { display: block; }
+    body.invisible #dragZone:hover { background: rgba(28, 28, 34, 0.45); }
+  </style>
+</head>
+<body>
+  <!-- Topbar compacta y detallada -->
+  <div id="topbar">
+    <!-- Izquierda: Modos -->
+    <div class="tb-group">
+      <button id="btnAuto" class="tb-btn principal">▶ AUTO</button>
+      <button id="btnVoz" class="tb-btn">🎤 Voz</button>
+      <button id="btnEspejo" class="tb-btn">🪞</button>
+      <button id="btnInvisible" class="tb-btn">👁 Inv</button>
+      <button id="btnLimpiar" class="tb-btn">🗑️</button>
+    </div>
+
+    <!-- Centro: Sliders compactos con valores -->
+    <div class="tb-group">
+      <div class="tb-slider">
+        <label>Vel<input type="range" id="velocidad" min="1" max="40" value="6"><output id="velocidadVal">6</output></label>
+        <label>Tam<input type="range" id="tamano" min="24" max="130" value="58"><output id="tamanoVal">58</output></label>
+        <label>Opa<input type="range" id="opacidad" min="30" max="100" value="100"><output id="opacidadVal">100</output></label>
+      </div>
+    </div>
+
+    <!-- Derecha: Estado + Minimizar + Cerrar -->
+    <div id="tb-status">
+      <span id="stModo">Listo · ␣ Mantén = play / Suelta = pausa</span>
+      <span class="dot" id="dotAuto"></span>
+      <button id="btnMinimizar" class="tb-btn" style="padding:5px 10px;" title="Minimizar">—</button>
+      <button id="btnCerrar" class="tb-btn rojo" style="padding:5px 10px;">✕</button>
+    </div>
+  </div>
+
+  <!-- Viewport -->
+  <div id="viewport">
+    <div id="content" contenteditable="true" spellcheck="false"></div>
+    <div id="guia"></div>
+  </div>
+
+  <!-- Botones flotantes SOLO en modo invisible -->
+  <div id="floatingControls">
+    <button id="btnFloatPlay" class="floatBtn" aria-label="Continuar">▶</button>
+    <button id="btnFloatPause" class="floatBtn" aria-label="Pausar">⏸</button>
+  </div>
+
+  <button id="btnSalirInvisible">👁 Salir</button>
+
+  <!-- Zona de arrastre en modo invisible (arriba centro) -->
+  <div id="dragZone" aria-hidden="true"></div>
+
+  <script>
+    console.log('[TP] cargada');
+
+    // --- DOM ---
+    const content = document.getElementById('content');
+    const viewport = document.getElementById('viewport');
+    const btnAuto = document.getElementById('btnAuto');
+    const btnVoz = document.getElementById('btnVoz');
+    const btnEspejo = document.getElementById('btnEspejo');
+    const btnInvisible = document.getElementById('btnInvisible');
+    const btnLimpiar = document.getElementById('btnLimpiar');
+    const btnCerrar = document.getElementById('btnCerrar');
+    const btnSalirInvisible = document.getElementById('btnSalirInvisible');
+    const btnFloatPlay = document.getElementById('btnFloatPlay');
+    const btnFloatPause = document.getElementById('btnFloatPause');
+    const velSlider = document.getElementById('velocidad');
+    const tamSlider = document.getElementById('tamano');
+    const opaSlider = document.getElementById('opacidad');
+    const velOut = document.getElementById('velocidadVal');
+    const tamOut = document.getElementById('tamanoVal');
+    const opaOut = document.getElementById('opacidadVal');
+    const stModo = document.getElementById('stModo');
+    const dotAuto = document.getElementById('dotAuto');
+
+    // --- Estado ---
+    let modoAuto = false;
+    let modoVoz = false;
+    let pausado = false;
+    let editando = false;
+    let espejo = false;
+    let invisible = false;
+    let spaceHeld = false;
+    let lastFrame = 0;
+    let scrollAccum = 0;
+
+    const TEXTO_DEFAULT = "Haz clic aquí y escribe tu guion.\n\n▶ AUTO = se mueve solo a velocidad fija.\n🎤 Voz = avanza cuando hablas.\n\n␣ Mantén Espacio = play / Suelta = pausa.\n👁 Invisible (F11 / Esc) = solo texto.\n🖱️ Rueda = mover manual.";
+
+    const guardado = localStorage.getItem('guion');
+    content.textContent = guardado !== null ? guardado : TEXTO_DEFAULT;
+
+    // --- Utilidades ---
+    function guardar() { localStorage.setItem('guion', content.innerText); }
+    function actualizarTamano() { content.style.fontSize = tamSlider.value + 'px'; }
+    function actualizarOpacidad() { content.style.opacity = (opaSlider.value / 100).toFixed(2); }
+    function aplicarEspejo() { content.style.transform = espejo ? 'scaleX(-1)' : 'none'; }
+
+    function actualizarUI() {
+      if (editando) stModo.innerHTML = 'Editando · Espacio escribe';
+      else if (modoAuto && !pausado) { stModo.innerHTML = 'AUTO corriendo · Suelta = pausa'; dotAuto.className = 'dot on'; }
+      else if (modoAuto && pausado) { stModo.innerHTML = 'AUTO pausado · Mantén = play'; dotAuto.className = 'dot warn'; }
+      else if (modoVoz && !pausado) { stModo.innerHTML = 'VOZ activa · Suelta = pausa'; dotAuto.className = 'dot on'; }
+      else if (modoVoz && pausado) { stModo.innerHTML = 'VOZ pausada · Mantén = play'; dotAuto.className = 'dot warn'; }
+      else { stModo.innerHTML = 'Listo · ▶ AUTO para empezar'; dotAuto.className = 'dot'; }
+      btnAuto.classList.toggle('activo', modoAuto && !pausado);
+      btnAuto.textContent = (modoAuto && !pausado) ? '⏸ PAUSAR' : '▶ AUTO';
+    }
+
+    function actualizarOutputs() {
+      velOut.textContent = velSlider.value;
+      tamOut.textContent = tamSlider.value;
+      opaOut.textContent = opaSlider.value;
+    }
+
+    // --- Funciones Play/Pause ---
+    function play() {
+      if (!modoAuto && !modoVoz) {
+        // No hay modo activo -> iniciar AUTO
+        iniciarAuto();
+      } else {
+        pausado = false;
+        actualizarUI();
+      }
+    }
+    function pause() {
+      if (modoAuto || modoVoz) {
+        pausado = true;
+        actualizarUI();
+      }
+    }
+
+    function iniciarAuto() {
+      if (modoAuto && pausado) {
+        // AUTO pausado -> reanudar
+        pausado = false;
+        actualizarUI();
+        return;
+      }
+      if (modoAuto && !pausado) return; // ya corriendo
+      // Iniciar AUTO nuevo
+      detenerTodo();
+      modoAuto = true;
+      editando = false;
+      content.blur();
+      arrancarAuto();
+      actualizarUI();
+    }
+
+    // --- Bucle AUTO con delta-time (px/s) ---
+    let rafId = null;
+    function bucleAuto(ts) {
+      if (!modoAuto) { rafId = null; return; }
+      if (!pausado && !editando) {
+        const dt = lastFrame ? (ts - lastFrame) / 1000 : 0; // segundos
+        lastFrame = ts;
+        if (dt > 0) {
+          const pxPerSec = parseFloat(velSlider.value) * 10;
+          scrollAccum += pxPerSec * dt;
+          const px = Math.floor(scrollAccum);
+          if (px > 0) {
+            viewport.scrollTop += px;
+            scrollAccum -= px;
+          }
+        }
+      } else {
+        lastFrame = ts;
+      }
+      rafId = requestAnimationFrame(bucleAuto);
+    }
+    function arrancarAuto() {
+      if (rafId === null) {
+        lastFrame = 0;
+        scrollAccum = 0;
+        rafId = requestAnimationFrame(bucleAuto);
+      }
+    }
+
+    // --- Micrófono (Voz) ---
+    let audioCtx = null, analyser = null, data = null, micStream = null;
+    async function iniciarMic() {
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audioCtx = new AudioContext();
+        const src = audioCtx.createMediaStreamSource(micStream);
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 512;
+        src.connect(analyser);
+        data = new Uint8Array(analyser.fftSize);
+        bucleVoz();
+      } catch (e) {
+        console.error('[TP] Error mic:', e);
+      }
+    }
+    function bucleVoz(ts) {
+      if (!modoVoz) return;
+      if (!pausado && !editando && analyser) {
+        const dt = lastFrame ? (ts - lastFrame) / 1000 : 0;
+        lastFrame = ts;
+        analyser.getByteTimeDomainData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) {
+          const v = (data[i] - 128) / 128;
+          sum += v * v;
+        }
+        const rms = Math.sqrt(sum / data.length);
+        if (rms > 0.012 && dt > 0) {
+          const pxPerSec = parseFloat(velSlider.value) * 10;
+          scrollAccum += pxPerSec * dt;
+          const px = Math.floor(scrollAccum);
+          if (px > 0) {
+            viewport.scrollTop += px;
+            scrollAccum -= px;
+          }
+        }
+      } else {
+        lastFrame = ts;
+      }
+      requestAnimationFrame(bucleVoz);
+    }
+
+    function detenerTodo() {
+      modoAuto = false;
+      modoVoz = false;
+      pausado = false;
+      spaceHeld = false;
+      lastFrame = 0;
+      scrollAccum = 0;
+      if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+      if (micStream) {
+        micStream.getTracks().forEach(t => t.stop());
+        micStream = null;
+      }
+      if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
+      analyser = null;
+      data = null;
+      actualizarUI();
+    }
+
+    // --- Botones principales ---
+    btnAuto.addEventListener('click', () => {
+      if (modoAuto && !pausado) pause();
+      else if (modoAuto) play();
+      else iniciarAuto();
+    });
+
+    btnVoz.addEventListener('click', async () => {
+      if (modoVoz) { detenerTodo(); return; }
+      detenerTodo();
+      modoVoz = true;
+      editando = false;
+      content.blur();
+      actualizarUI();
+      try { await iniciarMic(); }
+      catch (e) { console.error('[TP] Error mic:', e); }
+    });
+
+    btnEspejo.addEventListener('click', () => {
+      espejo = !espejo;
+      btnEspejo.classList.toggle('activo', espejo);
+      aplicarEspejo();
+    });
+
+    function alternarInvisible() {
+      invisible = !invisible;
+      document.body.classList.toggle('invisible', invisible);
+      btnInvisible.classList.toggle('activo', invisible);
+    }
+    btnInvisible.addEventListener('click', alternarInvisible);
+    btnSalirInvisible.addEventListener('click', alternarInvisible);
+
+    function salirInvisible() { if (invisible) alternarInvisible(); }
+
+    btnLimpiar.addEventListener('click', () => {
+      if (confirm('¿Borrar todo el guion?')) {
+        content.textContent = '';
+        guardar();
+        content.focus();
+      }
+    });
+    btnCerrar.addEventListener('click', () => window.close());
+    btnMinimizar.addEventListener('click', () => window.api.minimizar());
+
+    // --- Flotantes (solo modo invisible) ---
+    btnFloatPlay.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      play(); // usa lógica unificada
+    });
+    btnFloatPause.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      pause();
+    });
+
+    // --- Teclado ---
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space') {
+        if (editando) return;
+        if (e.repeat) return;
+        e.preventDefault();
+        if (!spaceHeld) {
+          spaceHeld = true;
+          play(); // lógica unificada: inicia AUTO o reanuda
+        }
+      } else if (e.code === 'F11') {
+        e.preventDefault();
+        alternarInvisible();
+      } else if (e.code === 'Escape') {
+        if (editando) content.blur();
+        else if (invisible) salirInvisible();
+      } else if (e.code === 'ArrowUp') {
+        if (editando) return;
+        e.preventDefault();
+        velSlider.value = Math.min(40, parseInt(velSlider.value) + 1);
+        actualizarOutputs();
+      } else if (e.code === 'ArrowDown') {
+        if (editando) return;
+        e.preventDefault();
+        velSlider.value = Math.max(1, parseInt(velSlider.value) - 1);
+        actualizarOutputs();
+      }
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'Space') {
+        if (editando) return;
+        if (spaceHeld) {
+          spaceHeld = false;
+          pause();
+        }
+      }
+    });
+
+    // --- Edición ---
+    content.addEventListener('focus', () => { editando = true; pausado = true; actualizarUI(); });
+    content.addEventListener('blur', () => { editando = false; guardar(); actualizarUI(); });
+    content.addEventListener('input', guardar);
+    content.addEventListener('dragstart', (e) => e.preventDefault());
+    content.addEventListener('drop', (e) => e.preventDefault());
+
+    // --- Sliders outputs (con guardado en localStorage) ---
+    tamSlider.addEventListener('input', () => { actualizarTamano(); actualizarOutputs(); localStorage.setItem('tp_tam', tamSlider.value); });
+    opaSlider.addEventListener('input', () => { actualizarOpacidad(); actualizarOutputs(); localStorage.setItem('tp_opa', opaSlider.value); });
+    velSlider.addEventListener('input', () => { actualizarOutputs(); localStorage.setItem('tp_vel', velSlider.value); });
+
+    // --- Mouse: rueda / arrastrar ---
+    viewport.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      viewport.scrollTop += e.deltaY;
+      if ((modoAuto || modoVoz) && !pausado) { pausado = true; actualizarUI(); }
+    }, { passive: false });
+
+    let dragging = false, moved = false, startY = 0, lastY = 0;
+    viewport.addEventListener('pointerdown', (e) => {
+      if (editando || e.button !== 0) return;
+      e.preventDefault();
+      dragging = true; moved = false;
+      startY = lastY = e.clientY;
+      viewport.setPointerCapture(e.pointerId);
+    });
+    viewport.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      if (!moved && Math.abs(e.clientY - startY) < 5) return;
+      moved = true;
+      pause();
+      viewport.classList.add('dragging');
+      viewport.scrollTop -= e.clientY - lastY;
+      lastY = e.clientY;
+    });
+    viewport.addEventListener('pointerup', (e) => {
+      if (dragging && !moved) {
+        content.focus({ preventScroll: true });
+        const range = document.caretRangeFromPoint(e.clientX, e.clientY);
+        if (range) { getSelection().removeAllRanges(); getSelection().addRange(range); }
+      }
+      dragging = false;
+      viewport.classList.remove('dragging');
+    });
+    viewport.addEventListener('pointercancel', () => {
+      dragging = false;
+      viewport.classList.remove('dragging');
+    });
+
+    // --- Cargar ajustes guardados ---
+    const savedVel = parseInt(localStorage.getItem('tp_vel')) || 6;
+    const savedTam = parseInt(localStorage.getItem('tp_tam')) || 58;
+    const savedOpa = parseInt(localStorage.getItem('tp_opa')) || 100;
+    velSlider.value = savedVel; tamSlider.value = savedTam; opaSlider.value = savedOpa;
+    actualizarOutputs(); actualizarTamano(); actualizarOpacidad();
+
+    // --- Inicializar ---
+    actualizarUI();
+  </script>
+  <script src="extras.js"></script>
+</body>
+</html>
